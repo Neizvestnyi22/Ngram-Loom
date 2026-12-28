@@ -1,4 +1,5 @@
 """Turns a checkout of telegram-macos (branch loom) into Ngram Loom: own name, own icon, a build on Linux."""
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -16,6 +17,42 @@ def change(path, *pairs):
     path.write_text(text, encoding="utf-8")
 
 
+def repair(path, *pairs):
+    """Like change(), but the authors may have put the thing right themselves: then nothing is left to do."""
+    text = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if old in text:
+            text = text.replace(old, new)
+        else:
+            print(f"{path.name}: nothing to repair any more: {old[:60]}")
+    path.write_text(text, encoding="utf-8")
+
+
+# Foundation does not carry these calls on Android: they have to be named outside of the types.
+CALLS = {
+    "read": "private let systemRead: (Int32, UnsafeMutableRawPointer?, Int) -> Int = read\n",
+    "write": "private let systemWrite: (Int32, UnsafeRawPointer?, Int) -> Int = write\n",
+    "close": "private let systemClose: (Int32) -> Int32 = close\n",
+}
+
+
+def name_system_calls(packages):
+    for path in sorted(packages.glob("*/Sources/**/*.swift")):
+        if path.relative_to(packages).parts[0] == "PlatformMac" or "PlatformLinux" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        used = [name for name in CALLS if re.search(rf"\bFoundation\.{name}\(", text)]
+        if not used:
+            continue
+        for name in used:
+            text = re.sub(rf"\bFoundation\.{name}\(", f"system{name.capitalize()}(", text)
+        text, count = re.subn(r"(?m)^import Foundation\n", lambda found: found.group() + "\n" + "".join(CALLS[name] for name in used) + "\n", text, count=1)
+        if count != 1:
+            sys.exit(f"{path}: no place for the system calls")
+        path.write_text(text, encoding="utf-8")
+        print(f"{path.name}: {', '.join(used)} named outside of the types")
+
+
 def main():
     root, build_number = Path(sys.argv[1]).resolve(), sys.argv[2]
     host = root / "packages/TelegramHost"
@@ -27,21 +64,12 @@ def main():
     text = text.replace("os(macOS)", "os(NEXT)").replace("os(Linux)", "os(macOS)").replace("os(NEXT)", "os(Linux)")
     manifest.write_text(text, encoding="utf-8")
 
-    # Foundation does not carry these calls on Android, and an update of the branch took back
-    # the authors' own way round it: the calls are named here, outside of the types.
     packages = root / "packages"
-    change(packages / "BoundedInflate/Sources/ZipArchive/ZipFile.swift",
-           ("import Foundation\n", "import Foundation\n\n"
-            "private let systemRead: (Int32, UnsafeMutableRawPointer?, Int) -> Int = read\n"
-            "private let systemClose: (Int32) -> Int32 = close\n"),
-           ("Foundation.read(descriptor", "systemRead(descriptor"),
-           ("Foundation.close(descriptor", "systemClose(descriptor"))
-    change(packages / "ChatExportUI/Sources/ExportArchive/ExportFiles.swift",
-           ("package enum ExportFiles {}\n",
-            "private let systemWrite: (Int32, UnsafeRawPointer?, Int) -> Int = write\n\npackage enum ExportFiles {}\n"),
-           ("Foundation.write(handle", "systemWrite(handle"))
-    change(packages / "PlatformServices/Package.swift",
+    name_system_calls(packages)
+    repair(packages / "PlatformServices/Package.swift",
            ('.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows]))', '.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows, .android]))'))
+    # Swift names the folders of resources .bundle or .resources, depending on its build system.
+    repair(root / "buildbox/loom-strip-sources.py", ('.endswith(".bundle")', '.endswith((".bundle", ".resources"))'))
 
     change(host / "Android/AndroidManifest.xml",
            ('package="org.telegram.loom.preview"', f'package="{ID}"'),

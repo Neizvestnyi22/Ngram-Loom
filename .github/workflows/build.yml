@@ -13,6 +13,12 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        # The rehearsal compiles the screens and makes a package around empty libraries: its faults show in minutes.
+        part: [app, rehearsal]
+    name: ${{ matrix.part }}
     env:
       SWIFT: 6.4.4
       SWIFT_ANDROID_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
@@ -21,6 +27,7 @@ jobs:
       RUST: 1.100.0
       NDK: 30.0.16248370
       GIT_TERMINAL_PROMPT: '0'
+      CARGO_NET_RETRY: '10'
     defaults:
       run:
         shell: bash
@@ -33,6 +40,12 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          # The last links are large: spare memory keeps them from being stopped.
+          sudo fallocate -l 16G /spare && sudo chmod 600 /spare && sudo mkswap /spare > /dev/null && sudo swapon /spare || true
+          free -g
+          # One lost connection must not end the build.
+          printf '%s\n' '#!/bin/bash' 'for pause in 10 30 60; do "$@" && exit 0; echo "again in $pause s: $1" >&2; sleep "$pause"; done' 'exec "$@"' | sudo tee /usr/local/bin/again > /dev/null
+          sudo chmod +x /usr/local/bin/again
       - name: Sources
         run: |
           set -euo pipefail
@@ -41,12 +54,20 @@ jobs:
           git init -q app
           git -C app remote add origin "$(read_pin app repository)"
           # Always the newest code of the authors: the head of the branch, not a commit written down here.
-          git -C app fetch -q --depth 1 origin "refs/heads/$(read_pin app branch)"
+          again git -C app fetch -q --depth 1 origin "refs/heads/$(read_pin app branch)"
           git -C app checkout -q --detach FETCH_HEAD
-          git -C app submodule update --init -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
+          again git -C app submodule update --init -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
           rm -rf app/submodules/telegram-ios
-          git clone -q --filter=blob:none --single-branch --branch "$(read_pin engine branch)" "$(read_pin engine repository)" app/submodules/telegram-ios
-          git -C app/submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/td/td
+          git init -q app/submodules/telegram-ios
+          git -C app/submodules/telegram-ios remote add origin "$(read_pin engine repository)"
+          # The app names the engine it was written with. When that commit is not public, the head of the branch is the nearest.
+          pin="$(git -C app rev-parse HEAD:submodules/telegram-ios)"
+          if ! git -C app/submodules/telegram-ios fetch -q --depth 1 origin "$pin" 2>/dev/null; then
+            echo "The engine $pin is not public: taking the head of the branch"
+            again git -C app/submodules/telegram-ios fetch -q --depth 1 origin "refs/heads/$(read_pin engine branch)"
+          fi
+          git -C app/submodules/telegram-ios checkout -q --detach FETCH_HEAD
+          again git -C app/submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/td/td
           printf '%s %s\n' app "$(git -C app rev-parse HEAD)" engine "$(git -C app/submodules/telegram-ios rev-parse HEAD)" recipe "$GITHUB_SHA" | tee sources.txt
           python3 -B recipe/prepare.py app "$GITHUB_RUN_NUMBER"
           git -C app diff --stat
@@ -54,12 +75,12 @@ jobs:
       - name: Tools
         run: |
           set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc g++ unzip zip gnupg2 binutils libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev tzdata libasound2-dev libssl-dev libzstd-dev libclang-dev openjdk-21-jdk-headless imagemagick librsvg2-bin
+          again sudo apt-get update -q
+          again sudo apt-get install -yq --no-install-recommends clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc g++ unzip zip gnupg2 binutils libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev tzdata libasound2-dev libssl-dev libzstd-dev libclang-dev openjdk-21-jdk-headless imagemagick librsvg2-bin
           work="$RUNNER_TEMP/tools"; mkdir -p "$work/swift" "$work/bin"
           url="https://download.swift.org/swift-$SWIFT-release/ubuntu2404/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-ubuntu24.04.tar.gz"
-          curl -fsSL --retry 3 "$url" -o "$work/swift.tgz"
-          curl -fsSL --retry 3 "$url.sig" -o "$work/swift.tgz.sig"
+          curl -fsSL --retry 5 --retry-all-errors "$url" -o "$work/swift.tgz"
+          curl -fsSL --retry 5 --retry-all-errors "$url.sig" -o "$work/swift.tgz.sig"
           # The key comes from the repository of Swift's site: the site itself at times gives this server something else.
           curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/swiftlang/swift-org-website/$SWIFT_KEYS/keys/release-key-swift-6.x.asc" -o "$work/key.asc"
           gpg --batch --import "$work/key.asc"
@@ -71,13 +92,13 @@ jobs:
           export PATH="$work/swift/usr/bin:$PATH"
           swift --version
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          "$sdk/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' "ndk;$NDK" < /dev/null | tail -2
-          swift sdk install "https://download.swift.org/swift-$SWIFT-release/android-sdk/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE_android.artifactbundle.tar.gz" --checksum "$SWIFT_ANDROID_SHA256"
+          again "$sdk/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' "ndk;$NDK" < /dev/null | tail -2
+          again swift sdk install "https://download.swift.org/swift-$SWIFT-release/android-sdk/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE_android.artifactbundle.tar.gz" --checksum "$SWIFT_ANDROID_SHA256"
           runtime="$(find "$HOME" -type d -path '*swift-resources/usr/lib/swift-aarch64/android' 2>/dev/null | head -1)"
           test -f "$runtime/libswiftCore.so"
-          rustup toolchain install "$RUST" --profile minimal --no-self-update
-          rustup target add aarch64-linux-android --toolchain "$RUST"
-          cargo "+$RUST" install cargo-ndk --version 4.1.2 --locked
+          again rustup toolchain install "$RUST" --profile minimal --no-self-update
+          again rustup target add aarch64-linux-android --toolchain "$RUST"
+          again cargo "+$RUST" install cargo-ndk --version 4.1.2 --locked
           # The script of the app makes its icons with a program that only a Mac has.
           printf '%s\n' '#!/bin/bash' 'test "$1" = -Z -a "$4" = --out' 'exec convert "$3" -resize "$2x$2" "$5"' > "$work/bin/sips"
           chmod +x "$work/bin/sips"
@@ -85,9 +106,21 @@ jobs:
           printf '%s\n' "$work/swift/usr/bin" "$work/bin" >> "$GITHUB_PATH"
           printf '%s\n' "JAVA_HOME=$JAVA_HOME" "ANDROID_HOME=$sdk" "ANDROID_NDK_HOME=$sdk/ndk/$NDK" "SWIFT_RUNTIME=$runtime" "RUSTUP_TOOLCHAIN=$RUST" "ICON=$work/icon.png" >> "$GITHUB_ENV"
           df -h /
+      - name: Rust for the build's own programs
+        run: |
+          set -euo pipefail
+          # Swift runs programs of its own during the build, and they need the Rust part made for this computer.
+          again cargo fetch --locked --manifest-path app/rust/app/Cargo.toml
+          bash app/rust/app/build.sh
+          test -s app/rust/app/build/libloom_bridge.a
+      - name: Rehearsal
+        if: matrix.part == 'rehearsal'
+        run: bash recipe/rehearsal.sh app "$RUNNER_TEMP/rehearsal"
       - name: Engine
+        if: matrix.part == 'app'
         run: python3 -B app/tools/engine/stage.py "$GITHUB_WORKSPACE/engine"
       - name: App
+        if: matrix.part == 'app'
         run: |
           set -euo pipefail
           CONFIGURATION=release JOBS="$(nproc)" ENGINE="$GITHUB_WORKSPACE/engine" SCRATCH="$RUNNER_TEMP/out" bash app/packages/TelegramHost/Android/build.sh
@@ -96,6 +129,7 @@ jobs:
           sha256sum NgramLoom-nokeys.apk
           df -h /
       - uses: actions/upload-artifact@v4
+        if: matrix.part == 'app'
         with:
           name: NgramLoom-nokeys
           path: |
