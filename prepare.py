@@ -71,6 +71,16 @@ def main():
     # Swift names the folders of resources .bundle or .resources, depending on its build system.
     repair(root / "buildbox/loom-strip-sources.py", ('.endswith(".bundle")', '.endswith((".bundle", ".resources"))'))
 
+    # The app calls two sets of Rust functions. On a computer one library holds both (rust/window), on Android the
+    # second one was left out, and the app closed at once. Both have to be in one library: they share their objects.
+    loomhost = packages / "Loom/Devkit/android/host"
+    if "telegram-rust" not in (loomhost / "Cargo.toml").read_text(encoding="utf-8"):
+        change(loomhost / "Cargo.toml", ('loom-bridge = { path = "../../../rust/bridge" }\n',
+                                         'loom-bridge = { path = "../../../rust/bridge" }\ntelegram-rust = { path = "../../../../../rust/app" }\n'))
+        change(loomhost / "src/lib.rs", ("extern crate loom_bridge as _;\n", "extern crate loom_bridge as _;\nextern crate telegram_rust as _;\n"))
+        # The list of exact versions beside it does not know the second set yet: Cargo adds it.
+        change(host / "Android/build.sh", ("build --release --locked -p loomhost", "build --release -p loomhost"))
+
     change(host / "Android/AndroidManifest.xml",
            ('package="org.telegram.loom.preview"', f'package="{ID}"'),
            ('android:versionCode="1"', f'android:versionCode="{build_number}"'),

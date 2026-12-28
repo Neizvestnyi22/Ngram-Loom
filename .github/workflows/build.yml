@@ -109,6 +109,20 @@ jobs:
       - name: Rehearsal
         if: matrix.part == 'rehearsal'
         run: bash recipe/rehearsal.sh app "$RUNNER_TEMP/rehearsal"
+      - name: The host alone
+        if: matrix.part == 'rehearsal'
+        run: |
+          set -euo pipefail
+          # The library under the app takes minutes, not an hour: made alone, it can be tried in an earlier package.
+          cd app/packages/Loom/Devkit/android
+          cargo ndk -t arm64-v8a --platform 28 build --release -p loomhost
+          cp target/aarch64-linux-android/release/libloomhost.so "$GITHUB_WORKSPACE/"
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'rehearsal'
+        with:
+          name: host
+          path: libloomhost.so
+          retention-days: 3
       - name: Engine
         if: matrix.part == 'app'
         run: python3 -B app/tools/engine/stage.py "$GITHUB_WORKSPACE/engine"
@@ -119,6 +133,7 @@ jobs:
           CONFIGURATION=release JOBS="$(nproc)" ENGINE="$GITHUB_WORKSPACE/engine" SCRATCH="$RUNNER_TEMP/out" bash app/packages/TelegramHost/Android/build.sh
           cp "$RUNNER_TEMP/out/TelegramAndroid.apk" NgramLoom-nokeys.apk
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging NgramLoom-nokeys.apk | head -12
+          python3 -B recipe/symbols.py NgramLoom-nokeys.apk "$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*)/sysroot/usr/lib/aarch64-linux-android/28"
           sha256sum NgramLoom-nokeys.apk
           df -h /
       - uses: actions/upload-artifact@v4
