@@ -16,6 +16,8 @@ jobs:
     env:
       SWIFT: 6.4.4
       SWIFT_ANDROID_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+      SWIFT_KEYS: 203cbb11254c6d86c04fafb4476f27b990f427fd
+      SWIFT_KEY: 52BB7E3DE28A71BE22EC05FFEF80A866B47A981F
       RUST: 1.100.0
       NDK: 30.0.16248370
       GIT_TERMINAL_PROMPT: '0'
@@ -58,12 +60,12 @@ jobs:
           url="https://download.swift.org/swift-$SWIFT-release/ubuntu2404/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-ubuntu24.04.tar.gz"
           curl -fsSL --retry 3 "$url" -o "$work/swift.tgz"
           curl -fsSL --retry 3 "$url.sig" -o "$work/swift.tgz.sig"
-          # The site at times answers with nothing: ask again, but never go on without the check.
-          for try in 1 2 3 4 5 6; do
-            curl -fsSL --retry 3 https://www.swift.org/keys/all-keys.asc -o "$work/keys.asc" && gpg --batch --import "$work/keys.asc" && break
-            sleep 20
-          done
-          gpg --batch --verify "$work/swift.tgz.sig" "$work/swift.tgz"
+          # The key comes from the repository of Swift's site: the site itself at times gives this server something else.
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/swiftlang/swift-org-website/$SWIFT_KEYS/keys/release-key-swift-6.x.asc" -o "$work/key.asc"
+          gpg --batch --import "$work/key.asc"
+          gpg --batch --status-fd 1 --verify "$work/swift.tgz.sig" "$work/swift.tgz" | tee "$work/verified.txt"
+          grep -q "VALIDSIG .*$SWIFT_KEY" "$work/verified.txt"
+          rm "$work/verified.txt"
           tar -xzf "$work/swift.tgz" --strip-components=1 -C "$work/swift"; rm "$work/swift.tgz"
           export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
           export PATH="$work/swift/usr/bin:$PATH"
