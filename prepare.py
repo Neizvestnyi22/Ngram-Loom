@@ -90,6 +90,11 @@ def main():
                           .replace('appName: "Telegram"', 'appName: "Ngram Loom"'), encoding="utf-8")
     change(host / "Android/build.sh",
            ('icon="$root/Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_512.png"', 'icon="${ICON:?}"'))
+    # The sign on the sign-in screen and in the middle of QR codes.
+    for plane in ("Resources/tgs/login_airplane.tgs", "Telegram-Mac/Assets.xcassets/PlaneLogoPlain.dataset/PlaneLogoPlain.tgs"):
+        if not (root / plane).is_file():
+            sys.exit(f"{plane} is not there any more: find where Telegram's sign is now")
+        shutil.copyfile(HERE / "brand/mark.tgs", root / plane)
     shutil.copytree(HERE / "brand/res", host / "Android/res", dirs_exist_ok=True)
 
 
