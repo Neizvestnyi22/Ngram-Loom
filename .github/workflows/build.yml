@@ -1,0 +1,96 @@
+name: Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', finish.py]
+permissions:
+  contents: read
+concurrency:
+  group: android
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      SWIFT: 6.4.4
+      SWIFT_ANDROID_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+      RUST: 1.100.0
+      NDK: 30.0.16248370
+      GIT_TERMINAL_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: recipe
+          persist-credentials: false
+      - name: Free some disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Sources
+        run: |
+          set -euo pipefail
+          read_pin() { python3 -c "import json;print(json.load(open('recipe/upstream.json'))['$1']['$2'])"; }
+          git config --global url.https://github.com/.insteadOf git@github.com:
+          git init -q app
+          git -C app remote add origin "$(read_pin app repository)"
+          git -C app fetch -q --depth 1 origin "$(read_pin app commit)"
+          git -C app checkout -q --detach FETCH_HEAD
+          git -C app submodule update --init -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
+          rm -rf app/submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch "$(read_pin engine branch)" "$(read_pin engine repository)" app/submodules/telegram-ios
+          git -C app/submodules/telegram-ios checkout -q --detach "$(read_pin engine commit)"
+          git -C app/submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/td/td
+          python3 -B recipe/prepare.py app "$GITHUB_RUN_NUMBER"
+          git -C app diff --stat
+          grep -rn "org\.telegram\.loom\.preview" app/packages --include=*.swift --include=*.rs --include=*.java --include=*.py | head || true
+      - name: Tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc g++ unzip zip gnupg2 binutils libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev tzdata libasound2-dev libssl-dev libzstd-dev libclang-dev openjdk-21-jdk-headless imagemagick librsvg2-bin
+          work="$RUNNER_TEMP/tools"; mkdir -p "$work/swift" "$work/bin"
+          url="https://download.swift.org/swift-$SWIFT-release/ubuntu2404/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-ubuntu24.04.tar.gz"
+          curl -fsSL --retry 3 "$url" -o "$work/swift.tgz"
+          curl -fsSL --retry 3 "$url.sig" -o "$work/swift.tgz.sig"
+          curl -fsSL --retry 3 https://www.swift.org/keys/all-keys.asc | gpg --batch --import
+          gpg --batch --verify "$work/swift.tgz.sig" "$work/swift.tgz"
+          tar -xzf "$work/swift.tgz" --strip-components=1 -C "$work/swift"; rm "$work/swift.tgz"
+          export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+          export PATH="$work/swift/usr/bin:$PATH"
+          swift --version
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' "ndk;$NDK" < /dev/null | tail -2
+          swift sdk install "https://download.swift.org/swift-$SWIFT-release/android-sdk/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE_android.artifactbundle.tar.gz" --checksum "$SWIFT_ANDROID_SHA256"
+          runtime="$(find "$HOME" -type d -path '*swift-resources/usr/lib/swift-aarch64/android' 2>/dev/null | head -1)"
+          test -f "$runtime/libswiftCore.so"
+          rustup toolchain install "$RUST" --profile minimal --no-self-update
+          rustup target add aarch64-linux-android --toolchain "$RUST"
+          cargo "+$RUST" install cargo-ndk --version 4.1.2 --locked
+          # The script of the app makes its icons with a program that only a Mac has.
+          printf '%s\n' '#!/bin/bash' 'test "$1" = -Z -a "$4" = --out' 'exec convert "$3" -resize "$2x$2" "$5"' > "$work/bin/sips"
+          chmod +x "$work/bin/sips"
+          rsvg-convert -w 512 -h 512 recipe/brand/icon.svg -o "$work/icon.png"
+          printf '%s\n' "$work/swift/usr/bin" "$work/bin" >> "$GITHUB_PATH"
+          printf '%s\n' "JAVA_HOME=$JAVA_HOME" "ANDROID_HOME=$sdk" "ANDROID_NDK_HOME=$sdk/ndk/$NDK" "SWIFT_RUNTIME=$runtime" "RUSTUP_TOOLCHAIN=$RUST" "ICON=$work/icon.png" >> "$GITHUB_ENV"
+          df -h /
+      - name: Engine
+        run: python3 -B app/tools/engine/stage.py "$GITHUB_WORKSPACE/engine"
+      - name: App
+        run: |
+          set -euo pipefail
+          CONFIGURATION=release JOBS="$(nproc)" ENGINE="$GITHUB_WORKSPACE/engine" SCRATCH="$RUNNER_TEMP/out" bash app/packages/TelegramHost/Android/build.sh
+          cp "$RUNNER_TEMP/out/TelegramAndroid.apk" NgramLoom-nokeys.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging NgramLoom-nokeys.apk | head -12
+          sha256sum NgramLoom-nokeys.apk
+          df -h /
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NgramLoom-nokeys
+          path: NgramLoom-nokeys.apk
+          if-no-files-found: error
+          retention-days: 30
