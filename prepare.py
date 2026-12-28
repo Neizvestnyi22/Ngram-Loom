@@ -27,6 +27,16 @@ def main():
     text = text.replace("os(macOS)", "os(NEXT)").replace("os(Linux)", "os(macOS)").replace("os(NEXT)", "os(Linux)")
     manifest.write_text(text, encoding="utf-8")
 
+    # An update of the branch took back what had made these files compile for Android.
+    packages = root / "packages"
+    change(packages / "BoundedInflate/Sources/ZipArchive/ZipFile.swift",
+           ("Foundation.read(descriptor", "Android.read(descriptor"),
+           ("Foundation.close(descriptor", "Android.close(descriptor"))
+    change(packages / "ChatExportUI/Sources/ExportArchive/ExportFiles.swift",
+           ("Foundation.write(handle", "Android.write(handle"))
+    change(packages / "PlatformServices/Package.swift",
+           ('.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows]))', '.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows, .android]))'))
+
     change(host / "Android/AndroidManifest.xml",
            ('package="org.telegram.loom.preview"', f'package="{ID}"'),
            ('android:versionCode="1"', f'android:versionCode="{build_number}"'),
