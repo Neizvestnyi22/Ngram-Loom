@@ -27,13 +27,19 @@ def main():
     text = text.replace("os(macOS)", "os(NEXT)").replace("os(Linux)", "os(macOS)").replace("os(NEXT)", "os(Linux)")
     manifest.write_text(text, encoding="utf-8")
 
-    # An update of the branch took back what had made these files compile for Android.
+    # Foundation does not carry these calls on Android, and an update of the branch took back
+    # the authors' own way round it: the calls are named here, outside of the types.
     packages = root / "packages"
     change(packages / "BoundedInflate/Sources/ZipArchive/ZipFile.swift",
-           ("Foundation.read(descriptor", "Android.read(descriptor"),
-           ("Foundation.close(descriptor", "Android.close(descriptor"))
+           ("import Foundation\n", "import Foundation\n\n"
+            "private let systemRead: (Int32, UnsafeMutableRawPointer?, Int) -> Int = read\n"
+            "private let systemClose: (Int32) -> Int32 = close\n"),
+           ("Foundation.read(descriptor", "systemRead(descriptor"),
+           ("Foundation.close(descriptor", "systemClose(descriptor"))
     change(packages / "ChatExportUI/Sources/ExportArchive/ExportFiles.swift",
-           ("Foundation.write(handle", "Android.write(handle"))
+           ("package enum ExportFiles {}\n",
+            "private let systemWrite: (Int32, UnsafeRawPointer?, Int) -> Int = write\n\npackage enum ExportFiles {}\n"),
+           ("Foundation.write(handle", "systemWrite(handle"))
     change(packages / "PlatformServices/Package.swift",
            ('.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows]))', '.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows, .android]))'))
 
