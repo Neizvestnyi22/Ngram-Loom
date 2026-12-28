@@ -16,7 +16,7 @@ An experimental unofficial Telegram client for Android, built from the `loom` br
 
 | Файл | Что делает |
 |---|---|
-| `upstream.json` | какие именно версии исходников берутся |
+| `upstream.json` | из каких веток авторов берётся код; каждая сборка берёт самый новый, а точные версии пишет в `sources.txt` рядом с APK |
 | `prepare.py` | своё имя, свой значок, сборка на Linux |
 | `.github/workflows/build.yml` | сборка на бесплатном сервере GitHub |
 | `finish.py` | вставляет ваши ключи Telegram и подписывает APK |

@@ -1,4 +1,4 @@
 {
-  "app": {"repository": "https://github.com/TelegramMessenger/telegram-macos.git", "branch": "loom", "commit": "ed6a61c38b5c6bc269fbf3f7115736fcd141577e"},
-  "engine": {"repository": "https://github.com/TelegramMessenger/Telegram-iOS.git", "branch": "loom-macos-pin", "commit": "ab2c2ee06f717e6dbec69c5429e68085cc60f389"}
+  "app": {"repository": "https://github.com/TelegramMessenger/telegram-macos.git", "branch": "loom"},
+  "engine": {"repository": "https://github.com/TelegramMessenger/Telegram-iOS.git", "branch": "loom-macos-pin"}
 }

@@ -38,13 +38,14 @@ jobs:
           git config --global url.https://github.com/.insteadOf git@github.com:
           git init -q app
           git -C app remote add origin "$(read_pin app repository)"
-          git -C app fetch -q --depth 1 origin "$(read_pin app commit)"
+          # Always the newest code of the authors: the head of the branch, not a commit written down here.
+          git -C app fetch -q --depth 1 origin "refs/heads/$(read_pin app branch)"
           git -C app checkout -q --detach FETCH_HEAD
           git -C app submodule update --init -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
           rm -rf app/submodules/telegram-ios
           git clone -q --filter=blob:none --single-branch --branch "$(read_pin engine branch)" "$(read_pin engine repository)" app/submodules/telegram-ios
-          git -C app/submodules/telegram-ios checkout -q --detach "$(read_pin engine commit)"
           git -C app/submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/td/td
+          printf '%s %s\n' app "$(git -C app rev-parse HEAD)" engine "$(git -C app/submodules/telegram-ios rev-parse HEAD)" recipe "$GITHUB_SHA" | tee sources.txt
           python3 -B recipe/prepare.py app "$GITHUB_RUN_NUMBER"
           git -C app diff --stat
           grep -rn "org\.telegram\.loom\.preview" app/packages --include=*.swift --include=*.rs --include=*.java --include=*.py | head || true
@@ -91,6 +92,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: NgramLoom-nokeys
-          path: NgramLoom-nokeys.apk
+          path: |
+            NgramLoom-nokeys.apk
+            sources.txt
           if-no-files-found: error
           retention-days: 30

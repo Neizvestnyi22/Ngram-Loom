@@ -53,6 +53,13 @@ def main():
            ('IDENTIFIER = "org.telegram.loom.preview"', f'IDENTIFIER = "{ID}"'),
            ('"CFBundleName": "Telegram"', '"CFBundleName": "Ngram Loom"'))
     change(host / "Sources/TelegramAndroid/TelegramAndroid.swift", ('title: "Telegram"', 'title: "Ngram Loom"'))
+    # The name in notifications and questions is this app's, not Telegram's.
+    change(packages / "FeatureScreensUI/Sources/NotificationRules/NotificationComposer.swift",
+           ('let appName = "Telegram"', 'let appName = "Ngram Loom"'))
+    alerts = packages / "InputDataUI/Sources/InputDataUI/LoomAlerts.swift"
+    text = alerts.read_text(encoding="utf-8")
+    alerts.write_text(text.replace('title: String? = "Telegram"', 'title: String? = "Ngram Loom"')
+                          .replace('appName: "Telegram"', 'appName: "Ngram Loom"'), encoding="utf-8")
     change(host / "Android/build.sh",
            ('icon="$root/Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_512.png"', 'icon="${ICON:?}"'))
     shutil.copytree(HERE / "brand/res", host / "Android/res", dirs_exist_ok=True)
