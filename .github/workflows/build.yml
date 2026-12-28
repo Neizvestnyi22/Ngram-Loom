@@ -58,7 +58,11 @@ jobs:
           url="https://download.swift.org/swift-$SWIFT-release/ubuntu2404/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-ubuntu24.04.tar.gz"
           curl -fsSL --retry 3 "$url" -o "$work/swift.tgz"
           curl -fsSL --retry 3 "$url.sig" -o "$work/swift.tgz.sig"
-          curl -fsSL --retry 3 https://www.swift.org/keys/all-keys.asc | gpg --batch --import
+          # The site at times answers with nothing: ask again, but never go on without the check.
+          for try in 1 2 3 4 5 6; do
+            curl -fsSL --retry 3 https://www.swift.org/keys/all-keys.asc -o "$work/keys.asc" && gpg --batch --import "$work/keys.asc" && break
+            sleep 20
+          done
           gpg --batch --verify "$work/swift.tgz.sig" "$work/swift.tgz"
           tar -xzf "$work/swift.tgz" --strip-components=1 -C "$work/swift"; rm "$work/swift.tgz"
           export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
