@@ -81,6 +81,33 @@ def leave_out_rust_pages(renderer):
             print(f"{path.name}: {forgotten} uses of hostedPage left out on Android")
 
 
+def without_unpublished(packages, engine):
+    """The app is at times ahead of the engine the authors have published. What the engine cannot do yet is left out:
+    it never gives such text, captions or an unfinished erasing, so nothing is lost."""
+    core = "\n".join(path.read_text(encoding="utf-8", errors="replace") for part in ("TelegramCore/Sources", "Postbox/Sources", "TelegramCoreRust/Sources")
+                     for path in (engine / "submodules" / part).glob("**/*.swift"))
+    if not core:
+        sys.exit(f"{engine}: the engine is not there")
+
+    def lacks(name):
+        return not re.search(rf"\b{name}\b", core)
+
+    rules = []
+    if lacks("textCustom"):
+        rules += [(r"(?m)^[ \t]*case let \.textCustom\(\w+, _\):.*\n", ""), (r",\s*let \.textCustom\(\w+, _\)", "")]
+    if lacks("voiceOrRoundVideoCaption"):
+        rules += [(r",\s*message\.voiceOrRoundVideoCaption == nil", "")]
+    if lacks("isLocalWipePending"):
+        rules += [(r"\bisLocalWipePending\(rootPath: [\w.]+\)", "false")]
+    for path in sorted(packages.glob("*/Sources/**/*.swift")) if rules else []:
+        text = old = path.read_text(encoding="utf-8")
+        for pattern, new in rules:
+            text = re.sub(pattern, new, text)
+        if text != old:
+            path.write_text(text, encoding="utf-8")
+            print(f"{path.name}: the published engine has no such thing yet, left out")
+
+
 def main():
     root, build_number = Path(sys.argv[1]).resolve(), sys.argv[2]
     host = root / "packages/TelegramHost"
@@ -99,6 +126,7 @@ def main():
     # Swift names the folders of resources .bundle or .resources, depending on its build system.
     repair(root / "buildbox/loom-strip-sources.py", ('.endswith(".bundle")', '.endswith((".bundle", ".resources"))'))
 
+    without_unpublished(packages, root / "submodules/telegram-ios")
     leave_out_rust_pages(packages / "Loom/Sources/LoomUI/Renderer")
 
     # The app calls two sets of Rust functions. On a computer one library holds both (rust/window), on Android the

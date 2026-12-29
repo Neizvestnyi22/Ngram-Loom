@@ -49,17 +49,19 @@ jobs:
       - name: Sources
         run: |
           set -euo pipefail
-          read_pin() { python3 -c "import json;print(json.load(open('recipe/upstream.json'))['$1']['$2'])"; }
+          read_pin() { python3 -c "import json;print(json.load(open('recipe/upstream.json'))['$1'].get('$2', ''))"; }
           git config --global url.https://github.com/.insteadOf git@github.com:
           git init -q app
           git -C app remote add origin "$(read_pin app repository)"
-          # Always the newest code of the authors: the head of the branch, not a commit written down here.
-          again git -C app fetch -q --depth 1 origin "refs/heads/$(read_pin app branch)"
+          # Without a commit in upstream.json this is the newest code of the authors: the head of the branch.
+          code="$(read_pin app commit)"; engine="$(read_pin engine commit)"
+          again git -C app fetch -q --depth 1 origin "${code:-refs/heads/$(read_pin app branch)}"
           git -C app checkout -q --detach FETCH_HEAD
           again git -C app submodule update --init -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
           rm -rf app/submodules/telegram-ios
           # The engine's own script takes a program out of the history, so the whole of it is needed (without old files).
           again bash -c 'rm -rf "$3" && git clone -q --filter=blob:none --single-branch --branch "$1" "$2" "$3"' engine "$(read_pin engine branch)" "$(read_pin engine repository)" app/submodules/telegram-ios
+          [ -z "$engine" ] || again git -C app/submodules/telegram-ios checkout -q --detach "$engine"
           again git -C app/submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/td/td
           printf '%s %s\n' app "$(git -C app rev-parse HEAD)" engine "$(git -C app/submodules/telegram-ios rev-parse HEAD)" recipe "$GITHUB_SHA" | tee sources.txt
           python3 -B recipe/prepare.py app "$GITHUB_RUN_NUMBER"
