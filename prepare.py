@@ -87,12 +87,20 @@ ENGINE_ADDITIONS = {
         return self.attributes.lazy.compactMap { $0 as? AudioTranscriptionMessageAttribute }.first
     }
 """,
+    # A voice message or a round video with a text of its own is not turned into text: the place under it is taken.
+    "voiceOrRoundVideoCaption": """    var voiceOrRoundVideoCaption: String? {
+        guard !self.text.isEmpty, let file = self.media.first as? TelegramMediaFile, file.isVoice || file.isInstantVideo else {
+            return nil
+        }
+        return self.text
+    }
+""",
 }
 
 
 def without_unpublished(packages, engine):
-    """The app is at times ahead of the engine the authors have published. Small helpers are written here;
-    what the published engine can never give (a kind of text, a kind of refusal) is left out of the app."""
+    """The app is at times ahead of the engine the authors have published. What can be written is written here, into the
+    engine; only a kind of text the published engine can never receive is left out of the app."""
     sources = engine / "submodules/TelegramCore/Sources"
     core = "\n".join(path.read_text(encoding="utf-8", errors="replace") for folder in (sources, engine / "submodules/Postbox/Sources")
                      for path in folder.glob("**/*.swift"))
@@ -103,10 +111,19 @@ def without_unpublished(packages, engine):
         (sources / "Utils/PublishedMessage.swift").write_text("import Foundation\nimport Postbox\n\npublic extension Message {\n" + "\n".join(helpers) + "}\n", encoding="utf-8")
         print(f"{len(helpers)} helpers added to the engine")
 
+    # The app names this refusal at sign-in on its own; the server's word for it is not published, so it comes as "generic".
+    sign_in = sources / "Authorization.swift"
+    text = sign_in.read_text(encoding="utf-8")
+    if not re.search(r"\bsimRefused\b", core):
+        errors = re.search(r"public enum AuthorizationCodeRequestError \{\n(?:    case [^\n]*\n)+", text)
+        if not errors:
+            sys.exit(f"{sign_in}: the errors of sign-in look different")
+        sign_in.write_text(text[:errors.end()] + "    case simRefused\n" + text[errors.end():], encoding="utf-8")
+        print("simRefused added to the engine's sign-in errors")
+
+    # The scheme the authors have published has no such kind of text, so the server never sends it to this app.
     left_out = {
         "textCustom": [(r"(?m)^[ \t]*case let \.textCustom\(\w+, _\):.*\n", ""), (r",\s*let \.textCustom\(\w+, _\)", "")],
-        "voiceOrRoundVideoCaption": [(r",\s*message\.voiceOrRoundVideoCaption == nil", "")],
-        "simRefused": [(r"(?m)^[ \t]*case \.simRefused:.*\n", "")],
     }
     for name, rules in left_out.items():
         if re.search(rf"\b{name}\b", core):
