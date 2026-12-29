@@ -81,31 +81,47 @@ def leave_out_rust_pages(renderer):
             print(f"{path.name}: {forgotten} uses of hostedPage left out on Android")
 
 
+ENGINE_ADDITIONS = {
+    # The app used to have this helper itself; now it is only in the authors' own copy of the engine.
+    "audioTranscription": """    var audioTranscription: AudioTranscriptionMessageAttribute? {
+        return self.attributes.lazy.compactMap { $0 as? AudioTranscriptionMessageAttribute }.first
+    }
+""",
+}
+
+
 def without_unpublished(packages, engine):
-    """The app is at times ahead of the engine the authors have published. What the engine cannot do yet is left out:
-    it never gives such text, captions or an unfinished erasing, so nothing is lost."""
-    core = "\n".join(path.read_text(encoding="utf-8", errors="replace") for part in ("TelegramCore/Sources", "Postbox/Sources", "TelegramCoreRust/Sources")
-                     for path in (engine / "submodules" / part).glob("**/*.swift"))
+    """The app is at times ahead of the engine the authors have published. Small helpers are written here;
+    what the published engine can never give (a kind of text, a kind of refusal) is left out of the app."""
+    sources = engine / "submodules/TelegramCore/Sources"
+    core = "\n".join(path.read_text(encoding="utf-8", errors="replace") for folder in (sources, engine / "submodules/Postbox/Sources")
+                     for path in folder.glob("**/*.swift"))
     if not core:
         sys.exit(f"{engine}: the engine is not there")
+    helpers = [text for name, text in ENGINE_ADDITIONS.items() if not re.search(rf"\bpublic\b[^\n]*\bvar {name}\b|^    var {name}: \w+MessageAttribute\?", core, re.M)]
+    if helpers:
+        (sources / "Utils/PublishedMessage.swift").write_text("import Foundation\nimport Postbox\n\npublic extension Message {\n" + "\n".join(helpers) + "}\n", encoding="utf-8")
+        print(f"{len(helpers)} helpers added to the engine")
 
-    def lacks(name):
-        return not re.search(rf"\b{name}\b", core)
-
-    rules = []
-    if lacks("textCustom"):
-        rules += [(r"(?m)^[ \t]*case let \.textCustom\(\w+, _\):.*\n", ""), (r",\s*let \.textCustom\(\w+, _\)", "")]
-    if lacks("voiceOrRoundVideoCaption"):
-        rules += [(r",\s*message\.voiceOrRoundVideoCaption == nil", "")]
-    if lacks("isLocalWipePending"):
-        rules += [(r"\bisLocalWipePending\(rootPath: [\w.]+\)", "false")]
-    for path in sorted(packages.glob("*/Sources/**/*.swift")) if rules else []:
-        text = old = path.read_text(encoding="utf-8")
-        for pattern, new in rules:
-            text = re.sub(pattern, new, text)
-        if text != old:
-            path.write_text(text, encoding="utf-8")
-            print(f"{path.name}: the published engine has no such thing yet, left out")
+    left_out = {
+        "textCustom": [(r"(?m)^[ \t]*case let \.textCustom\(\w+, _\):.*\n", ""), (r",\s*let \.textCustom\(\w+, _\)", "")],
+        "voiceOrRoundVideoCaption": [(r",\s*message\.voiceOrRoundVideoCaption == nil", "")],
+        "simRefused": [(r"(?m)^[ \t]*case \.simRefused:.*\n", "")],
+    }
+    for name, rules in left_out.items():
+        if re.search(rf"\b{name}\b", core):
+            continue
+        for path in sorted(packages.glob("*/Sources/**/*.swift")):
+            text = old = path.read_text(encoding="utf-8")
+            if name not in text:
+                continue
+            for pattern, new in rules:
+                text = re.sub(pattern, new, text)
+            if re.search(rf"\b{name}\b", text):
+                sys.exit(f"{path}: {name} is not in the published engine and is used in a way this recipe does not know")
+            if text != old:
+                path.write_text(text, encoding="utf-8")
+                print(f"{path.name}: the published engine has no {name}, left out")
 
 
 def main():
