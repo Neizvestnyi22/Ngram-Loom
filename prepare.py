@@ -53,6 +53,34 @@ def name_system_calls(packages):
         print(f"{path.name}: {', '.join(used)} named outside of the types")
 
 
+def leave_out_rust_pages(renderer):
+    """Android still draws its pages the earlier way: Loom has no hostedPage there. The authors put what uses it under
+    a condition, and where they forgot to, the app is not built at all."""
+    absent = re.compile(r"!os\(Android\)|os\(Linux\)|os\(Windows\)|LOOM_NO_SWIFT_ENGINE")
+    for path in sorted(renderer.glob("*.swift")):
+        lines, inside, opening, forgotten = [], [], [], 0
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            word = line.strip()
+            if re.match(r"#if\b", word):
+                inside.append(bool(absent.search(word)) and "!LOOM_NO_SWIFT_ENGINE" not in word)
+                opening.append(word)
+            elif word.startswith("#else") and inside:
+                inside[-1] = opening[-1] == "#if os(Android)"
+            elif word.startswith("#endif") and inside:
+                inside.pop()
+                opening.pop()
+            elif not any(inside) and re.search(r"\bhostedPage\b", word.split("//")[0]):
+                # Only a whole statement can be left out; anything else has to be looked at.
+                if word.count("{") != word.count("}") or word.count("(") != word.count(")") or word.startswith(("var ", "let ", "guard ", ".")):
+                    sys.exit(f"{path}: Android has no hostedPage: {word}")
+                gap = line[:len(line) - len(line.lstrip())]
+                line, forgotten = f"{gap}#if !os(Android)\n{line}\n{gap}#endif", forgotten + 1
+            lines.append(line)
+        if forgotten:
+            path.write_text("\n".join(lines), encoding="utf-8")
+            print(f"{path.name}: {forgotten} uses of hostedPage left out on Android")
+
+
 def main():
     root, build_number = Path(sys.argv[1]).resolve(), sys.argv[2]
     host = root / "packages/TelegramHost"
@@ -70,6 +98,8 @@ def main():
            ('.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows]))', '.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows, .android]))'))
     # Swift names the folders of resources .bundle or .resources, depending on its build system.
     repair(root / "buildbox/loom-strip-sources.py", ('.endswith(".bundle")', '.endswith((".bundle", ".resources"))'))
+
+    leave_out_rust_pages(packages / "Loom/Sources/LoomUI/Renderer")
 
     # The app calls two sets of Rust functions. On a computer one library holds both (rust/window), on Android the
     # second one was left out, and the app closed at once. Both have to be in one library: they share their objects.
@@ -108,4 +138,5 @@ def main():
     shutil.copytree(HERE / "brand/res", host / "Android/res", dirs_exist_ok=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
